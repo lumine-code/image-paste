@@ -1,12 +1,16 @@
 const path = require("node:path");
 
 describe("Image paste application menu", () => {
-  let main, editor, background, button, tree;
+  let main, editor, background, button, tree, treeSelection;
 
   function attachTree() {
     tree = document.createElement("div");
     tree.classList.add("tree-view");
     lumine.workspace.getElement().appendChild(tree);
+  }
+
+  function provideTreeSelection(service) {
+    treeSelection = main.consumeTreeViewSelection(service);
   }
 
   function expectTreePaste(directoryPath, dispatchElement = tree) {
@@ -27,6 +31,8 @@ describe("Image paste application menu", () => {
     spyOn(main, "handlePaste").and.returnValue(true);
   });
   afterEach(async () => {
+    treeSelection?.dispose();
+    treeSelection = null;
     button.remove();
     tree?.remove();
     tree = null;
@@ -51,13 +57,13 @@ describe("Image paste application menu", () => {
     attachTree();
     const selectedDirectory = path.join(__dirname, "selected");
     const selectedFile = path.join(selectedDirectory, "note.md");
-    main.treeView = {
+    provideTreeSelection({
       getSelectionSnapshot: () => ({
         paths: [__dirname, selectedFile],
         primary: { path: selectedFile, kind: "file" },
       }),
       selectedPaths: () => [__dirname, selectedFile],
-    };
+    });
 
     expect(lumine.commands.canDispatch(tree, "image-paste:paste")).toBe(true);
     await lumine.commands.dispatch(tree, "image-paste:paste");
@@ -66,7 +72,7 @@ describe("Image paste application menu", () => {
   it("keeps legacy tree selection providers usable without reading them for availability", async () => {
     attachTree();
     const selectedPaths = jasmine.createSpy("selectedPaths").and.returnValue([__dirname]);
-    main.treeView = { selectedPaths };
+    provideTreeSelection({ selectedPaths });
 
     expect(lumine.commands.canDispatch(tree, "image-paste:paste")).toBe(true);
     expect(selectedPaths).not.toHaveBeenCalled();
@@ -75,7 +81,7 @@ describe("Image paste application menu", () => {
   });
   it("disables tree paste without a selection and keeps editor paste available", async () => {
     attachTree();
-    main.treeView = { getSelectionSnapshot: () => ({ primary: null }) };
+    provideTreeSelection({ getSelectionSnapshot: () => ({ primary: null }) });
 
     expect(lumine.commands.canDispatch(tree, "image-paste:paste")).toBe(false);
     expect(lumine.commands.canDispatch(editor.element, "image-paste:paste")).toBe(true);
@@ -85,9 +91,9 @@ describe("Image paste application menu", () => {
   it("handles an editor nested inside the tree only once through the tree owner", async () => {
     attachTree();
     tree.appendChild(editor.element);
-    main.treeView = {
+    provideTreeSelection({
       getSelectionSnapshot: () => ({ primary: { path: __dirname, kind: "directory" } }),
-    };
+    });
     await lumine.commands.dispatch(editor.element, "image-paste:paste");
     expectTreePaste(__dirname, editor.element);
   });

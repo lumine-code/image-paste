@@ -319,21 +319,39 @@ describe("image-paste", () => {
     });
   });
 
-  it("keeps the newer tree-view provider when an old service edge disconnects", () => {
+  it("retains and restores the latest live tree-view service edge", () => {
     const original = imagePaste.treeView;
-    const first = {},
-      second = {};
-    const firstEdge = imagePaste.consumeTreeViewSelection(first);
-    const secondEdge = imagePaste.consumeTreeViewSelection(second);
+    const selected = { selectedPaths: () => [directoryPath] };
+    const empty = { getSelectionSnapshot: () => ({ primary: null }) };
+    const { constructor: ServiceHub } = lumine.packages.serviceHub;
+    const hub = new ServiceHub();
+    hub.consume(
+      "tree-view.selection",
+      "^1.0.0",
+      imagePaste.consumeTreeViewSelection.bind(imagePaste),
+    );
+    const publish = (provider) => hub.provide("tree-view.selection", "1.0.0", provider);
     try {
+      const firstEdge = publish(selected);
+      const olderDuplicate = publish(empty);
+      const newestEdge = publish(empty);
+      const invalidate = spyOn(lumine.commands, "invalidateAvailability").and.callThrough();
+      expect(imagePaste.treeView).toBe(empty);
+      expect(imagePaste.canPasteIntoTree()).toBeFalse();
+
+      olderDuplicate.dispose();
+      expect(invalidate).not.toHaveBeenCalled();
+      expect(imagePaste.treeView).toBe(empty);
+
+      newestEdge.dispose();
+      expect(invalidate).toHaveBeenCalledTimes(1);
+      expect(imagePaste.treeView).toBe(selected);
+      expect(imagePaste.canPasteIntoTree()).toBeTrue();
+
       firstEdge.dispose();
-      expect(imagePaste.treeView).toBe(second);
-      secondEdge.dispose();
-      expect(imagePaste.treeView).toBeNull();
+      expect(imagePaste.treeView).toBe(original);
     } finally {
-      firstEdge.dispose();
-      secondEdge.dispose();
-      imagePaste.treeView = original;
+      hub.clear();
     }
   });
 
