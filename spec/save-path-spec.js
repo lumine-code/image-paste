@@ -1,6 +1,7 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const crypto = require("node:crypto");
 const { nativeImage } = require("electron");
 
 describe("image-paste save paths", () => {
@@ -80,11 +81,37 @@ describe("image-paste save paths", () => {
 
   it("prefills a path relative to a sole project root and saves it at the source directory", async () => {
     lumine.project.setPaths([projectPath]);
+    const hash = spyOn(crypto, "createHash").and.callThrough();
     prepareDirectory();
 
     expect(dialog.miniEditor.getText()).toBe("docs/image.png");
+    expect(hash).not.toHaveBeenCalled();
     await dialog.confirm();
     expect(fs.readFileSync(path.join(basePath, "image.png"))).toEqual(pngBuffer);
+  });
+
+  it("decodes the complete PNG preview and releases its URL on replace, cancel and destroy", async () => {
+    const { imageElement, inputDialogHost } = dialog;
+    const { URL } = imageElement.ownerDocument.defaultView;
+    const revoke = spyOn(URL, "revokeObjectURL").and.callThrough();
+    prepareDirectory();
+    const first = imageElement.src;
+    expect(first).toMatch(/^blob:/);
+    await imageElement.decode();
+    expect(imageElement.naturalWidth).toBe(1);
+
+    prepareDirectory();
+    const second = imageElement.src;
+    expect(second).not.toBe(first);
+    expect(revoke).toHaveBeenCalledOnceWith(first);
+    inputDialogHost.cancel();
+    expect(imageElement.hasAttribute("src")).toBeFalse();
+    expect(revoke.calls.allArgs()).toEqual([[first], [second]]);
+
+    prepareDirectory();
+    const third = imageElement.src;
+    await dialog.destroy();
+    expect(revoke.calls.allArgs()).toEqual([[first], [second], [third]]);
   });
 
   it("prefills the source root name and allows switching to another root by name", async () => {
@@ -236,7 +263,9 @@ describe("image-paste save paths", () => {
       editor = await lumine.workspace.open();
       editor.setText(text);
       editor.selectAll();
-      const read = spyOn(editor, "getSelectedText").and.throwError("unbounded path prefill");
+      const read = spyOn(editor.getBuffer(), "getTextInRange").and.throwError(
+        "unbounded path prefill",
+      );
       try {
         expect(() =>
           dialog.prepare({ target: { type: "text-editor", editor, basePath }, pngBuffer }),
