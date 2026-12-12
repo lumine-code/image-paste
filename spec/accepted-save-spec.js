@@ -53,6 +53,66 @@ describe("Confirmed image saves", () => {
     });
   }
 
+  it("cannot confirm a cancelled image again through the retained dialog", async () => {
+    dialog.prepare({
+      target: { type: "directory", basePath: directory },
+      pngBuffer: imageBytes("cancelled"),
+      sourceName: "cancelled.png",
+    });
+    dialog.inputDialogHost.cancel();
+    await dialog.confirm();
+    expect(fs.readdirSync(directory)).toEqual([]);
+    expect(dialog.target).toBeNull();
+    expect(dialog.pngBuffer).toBeNull();
+  });
+
+  it("keeps a file created while mkdir was pending until overwrite is explicitly confirmed", async () => {
+    const bytes = imageBytes("accepted");
+    const destination = path.join(directory, "race.png");
+    const warn = spyOn(dialog, "warn").and.callThrough();
+    dialog.prepare({
+      target: { type: "directory", basePath: directory },
+      pngBuffer: bytes,
+      sourceName: "race.png",
+    });
+    pauseFirstMkdir();
+    saves.push(dialog.confirm());
+    fs.writeFileSync(destination, "other writer");
+    releaseMkdir();
+    await Promise.all(saves);
+    expect(fs.readFileSync(destination, "utf8")).toBe("other writer");
+    expect(warn).toHaveBeenCalledWith("The file already exists. Confirm again to overwrite it.");
+    await dialog.confirm();
+    expect(fs.readFileSync(destination)).toEqual(bytes);
+  });
+
+  it("keeps the accepted file but never replaces a selection made while writing", async () => {
+    const editor = lumine.workspace.buildTextEditor();
+    const bytes = imageBytes("saved");
+    const destination = path.join(directory, "confirmed.png");
+    const info = spyOn(lumine.notifications, "addInfo");
+    try {
+      editor.setText("preserve this text");
+      dialog.prepare({
+        target: { type: "text-editor", editor, basePath: directory },
+        pngBuffer: bytes,
+      });
+      dialog.miniEditor.setText(destination);
+      pauseFirstMkdir();
+      saves.push(dialog.confirm());
+      editor.selectAll();
+      releaseMkdir();
+      await Promise.all(saves);
+      expect(fs.readFileSync(destination)).toEqual(bytes);
+      expect(editor.getSelectedText()).toBe("preserve this text");
+      expect(info).toHaveBeenCalledWith("The image was saved, but its paste target changed.", {
+        detail: destination,
+      });
+    } finally {
+      editor.destroy();
+    }
+  });
+
   it("finishes the confirmed file after package deactivation closes its dialog", async () => {
     const bytes = imageBytes("first");
     dialog.prepare({

@@ -268,6 +268,25 @@ describe("image-paste", () => {
       expect(imagePaste.saveDialog.prepare).not.toHaveBeenCalled();
     });
 
+    it("retires an image read when its target moves away and back", async () => {
+      const read = deferred();
+      const editor = lumine.workspace.buildTextEditor();
+      const buffer = editor.getBuffer();
+      const original = path.join(directoryPath, "original.md");
+      try {
+        buffer.setPath(original);
+        spyOn(lumine.clipboard, "readImage").and.returnValue(read.promise);
+        const pending = imagePaste.handlePaste({ target: { type: "text-editor", editor } });
+        buffer.setPath(path.join(directoryPath, "other.md"));
+        buffer.setPath(original);
+        read.resolve({ isEmpty: () => false, toPNG: pngData });
+        expect(await pending).toBeTrue();
+        expect(imagePaste.saveDialog.prepare).not.toHaveBeenCalled();
+      } finally {
+        editor.destroy();
+      }
+    });
+
     it("does not report a rejected decode belonging to a retired activation", async () => {
       const read = deferred();
       const report = spyOn(lumine.notifications, "addError");
@@ -407,7 +426,7 @@ describe("image-paste", () => {
       finishMkdir();
       await pending;
       const firstPath = path.join(directoryPath, "first.png");
-      expect(write).toHaveBeenCalledOnceWith(firstPath, firstBytes);
+      expect(write).toHaveBeenCalledOnceWith(firstPath, firstBytes, { flag: "wx" });
       expect(firstModel.paste).toHaveBeenCalledWith(firstPath);
       expect(secondModel.paste).not.toHaveBeenCalled();
       expect(hide).not.toHaveBeenCalled();
@@ -459,6 +478,7 @@ describe("image-paste", () => {
       expect(write).toHaveBeenCalledOnceWith(
         path.join(directoryPath, "image.png"),
         Buffer.from("image"),
+        { flag: "wx" },
       );
       expect(model.paste).not.toHaveBeenCalled();
     });

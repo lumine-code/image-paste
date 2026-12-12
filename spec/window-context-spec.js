@@ -30,7 +30,7 @@ describe("clipboard image dialogs in editor windows", () => {
     expect(local.pendingSaves).toBe(remote.pendingSaves);
     const localRequest = main.createPasteRequest({ editor: first });
     const remoteRequest = main.createPasteRequest({ editor: second });
-    main.pasteRequests.set(extra, remoteRequest);
+    main.latestImageSequence.set(extra, remoteRequest.sequence);
     expect(main.isCurrentPaste(localRequest)).toBe(true);
     await workspace.attachWindow(extra);
     expect(main.isCurrentPaste(remoteRequest)).toBe(false);
