@@ -208,17 +208,8 @@ describe("image-paste", () => {
         )
         .toPNG();
 
-    function deferred() {
-      let resolve, reject;
-      const promise = new Promise((done, rejectPromise) => {
-        resolve = done;
-        reject = rejectPromise;
-      });
-      return { promise, resolve, reject };
-    }
-
     it("does not recreate a dialog after image decoding outlives deactivation", async () => {
-      const read = deferred();
+      const read = Promise.withResolvers();
       const dialog = imagePaste.saveDialog;
       imagePaste.getSaveDialog.mock.mockImplementation(() => dialog);
       const pending = imagePaste.prepareImageFile(
@@ -233,7 +224,7 @@ describe("image-paste", () => {
     });
 
     it("does not prepare UI after a programmatic clipboard read outlives deactivation", async (t) => {
-      const read = deferred();
+      const read = Promise.withResolvers();
       const dialog = imagePaste.saveDialog;
       t.mock.method(lumine.clipboard, "readImage", () => read.promise);
       imagePaste.getSaveDialog.mock.mockImplementation(() => dialog);
@@ -248,8 +239,8 @@ describe("image-paste", () => {
     });
 
     it("keeps a newer image when file decodes finish in reverse order", async () => {
-      const first = deferred(),
-        second = deferred();
+      const first = Promise.withResolvers(),
+        second = Promise.withResolvers();
       const target = { type: "directory", basePath: directoryPath };
       const firstPaste = imagePaste.prepareImageFile(
         { name: "first.png", arrayBuffer: () => first.promise },
@@ -271,7 +262,7 @@ describe("image-paste", () => {
     });
 
     it("does not offer an image to an editor destroyed during its read", async (t) => {
-      const read = deferred();
+      const read = Promise.withResolvers();
       const editor = lumine.workspace.buildTextEditor();
       editor.getBuffer().setPath(path.join(directoryPath, "document.md"));
       t.mock.method(lumine.clipboard, "readImage", () => read.promise);
@@ -283,7 +274,7 @@ describe("image-paste", () => {
     });
 
     it("retires an image read when its target moves away and back", async (t) => {
-      const read = deferred();
+      const read = Promise.withResolvers();
       const editor = lumine.workspace.buildTextEditor();
       const buffer = editor.getBuffer();
       const original = path.join(directoryPath, "original.md");
@@ -302,7 +293,7 @@ describe("image-paste", () => {
     });
 
     it("does not report a rejected decode belonging to a retired activation", async (t) => {
-      const read = deferred();
+      const read = Promise.withResolvers();
       const report = t.mock.method(lumine.notifications, "addError", () => {});
       const pending = imagePaste.prepareImageFile(
         { arrayBuffer: () => read.promise },
@@ -315,7 +306,7 @@ describe("image-paste", () => {
     });
 
     it("passes an empty superseded clipboard read back to text paste", async (t) => {
-      const read = deferred();
+      const read = Promise.withResolvers();
       const pngBuffer = pngData();
       const responses = [
         read.promise,
@@ -334,7 +325,7 @@ describe("image-paste", () => {
     });
 
     it("ignores a rejected clipboard read from a retired provider", async (t) => {
-      const read = deferred();
+      const read = Promise.withResolvers();
       t.mock.method(lumine.clipboard, "readImage", () => read.promise);
       const pending = imagePaste.handlePaste({
         target: { type: "directory", path: directoryPath },
@@ -345,7 +336,7 @@ describe("image-paste", () => {
     });
 
     it("passes both concurrent empty clipboard reads through to text paste", async (t) => {
-      const read = deferred();
+      const read = Promise.withResolvers();
       const responses = [read.promise, { isEmpty: () => true }];
       t.mock.method(lumine.clipboard, "readImage", () => responses.shift());
       const context = { target: { type: "directory", path: directoryPath } };
