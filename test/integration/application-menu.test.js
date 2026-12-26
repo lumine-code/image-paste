@@ -50,17 +50,14 @@ describe("Image paste application menu", () => {
   });
   it("retains the inactive editor that received the command", async () => {
     await lumine.commands.dispatch(background.getElement(), "image-paste:paste");
-    assert.deepEqual(
-      main.handlePaste.mock.calls.map((call) => call.arguments),
+    assert.deepEqual(globalThis.callArgs(main.handlePaste), [
       [
-        [
-          {
-            target: { type: "text-editor", editor: background },
-            explicit: true,
-          },
-        ],
+        {
+          target: { type: "text-editor", editor: background },
+          explicit: true,
+        },
       ],
-    );
+    ]);
   });
   it("pastes beside the primary tree selection when another entry comes first", async () => {
     attachTree();

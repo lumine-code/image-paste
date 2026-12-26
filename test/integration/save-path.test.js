@@ -104,24 +104,15 @@ describe("image-paste save paths", () => {
     prepareDirectory();
     const second = imageElement.src;
     assert.notEqual(second, first);
-    assert.deepEqual(
-      revoke.mock.calls.map((call) => call.arguments),
-      [[first]],
-    );
+    assert.deepEqual(globalThis.callArgs(revoke), [[first]]);
     inputDialogHost.cancel();
     assert.equal(imageElement.hasAttribute("src"), false);
-    assert.deepEqual(
-      revoke.mock.calls.map((call) => call.arguments),
-      [[first], [second]],
-    );
+    assert.deepEqual(globalThis.callArgs(revoke), [[first], [second]]);
 
     prepareDirectory();
     const third = imageElement.src;
     await dialog.destroy();
-    assert.deepEqual(
-      revoke.mock.calls.map((call) => call.arguments),
-      [[first], [second], [third]],
-    );
+    assert.deepEqual(globalThis.callArgs(revoke), [[first], [second], [third]]);
   });
 
   it("prefills the source root name and allows switching to another root by name", async (t) => {

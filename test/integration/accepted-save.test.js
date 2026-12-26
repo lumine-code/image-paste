@@ -85,13 +85,7 @@ describe("Confirmed image saves", () => {
     releaseMkdir();
     await Promise.all(saves);
     assert.equal(fs.readFileSync(destination, "utf8"), "other writer");
-    assert.ok(
-      warn.mock.calls.some((call) =>
-        require("node:util").isDeepStrictEqual(call.arguments, [
-          "The file already exists. Confirm again to overwrite it.",
-        ]),
-      ),
-    );
+    globalThis.assertCalledWith(warn, "The file already exists. Confirm again to overwrite it.");
     await dialog.confirm();
     assert.deepEqual(fs.readFileSync(destination), bytes);
   });
@@ -115,16 +109,9 @@ describe("Confirmed image saves", () => {
       await Promise.all(saves);
       assert.deepEqual(fs.readFileSync(destination), bytes);
       assert.equal(editor.getSelectedText(), "preserve this text");
-      assert.ok(
-        info.mock.calls.some((call) =>
-          require("node:util").isDeepStrictEqual(call.arguments, [
-            "The image was saved, but its paste target changed.",
-            {
-              detail: destination,
-            },
-          ]),
-        ),
-      );
+      globalThis.assertCalledWith(info, "The image was saved, but its paste target changed.", {
+        detail: destination,
+      });
     } finally {
       editor.destroy();
     }
@@ -164,7 +151,7 @@ describe("Confirmed image saves", () => {
     releaseMkdir();
     await Promise.all(saves);
     assert.deepEqual(
-      write.mock.calls.map((call) => call.arguments).map((args) => args[1]),
+      globalThis.callArgs(write).map((args) => args[1]),
       [first, second],
     );
     const destination = path.join(directory, "same.png");

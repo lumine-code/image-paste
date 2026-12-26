@@ -41,16 +41,10 @@ describe("image-paste", () => {
       await imagePaste.handlePaste({ target: { type: "directory", path: directoryPath } }),
       true,
     );
-    assert.ok(
-      imagePaste.saveDialog.prepare.mock.calls.some((call) =>
-        require("node:util").isDeepStrictEqual(call.arguments, [
-          {
-            target: { type: "directory", basePath: directoryPath },
-            pngBuffer,
-          },
-        ]),
-      ),
-    );
+    globalThis.assertCalledWith(imagePaste.saveDialog.prepare, {
+      target: { type: "directory", basePath: directoryPath },
+      pngBuffer,
+    });
   });
 
   it("falls through when the clipboard does not contain an image", (t) => {
@@ -96,12 +90,9 @@ describe("image-paste", () => {
     const editor = lumine.workspace.buildTextEditor();
 
     assert.equal(imagePaste.handlePaste({ target: { type: "text-editor", editor } }), true);
-    assert.ok(
-      lumine.notifications.addWarning.mock.calls.some((call) =>
-        require("node:util").isDeepStrictEqual(call.arguments, [
-          "Save the editor or open a project before pasting an image.",
-        ]),
-      ),
+    globalThis.assertCalledWith(
+      lumine.notifications.addWarning,
+      "Save the editor or open a project before pasting an image.",
     );
     assert.equal(imagePaste.saveDialog.prepare.mock.callCount(), 0);
   });
@@ -124,16 +115,10 @@ describe("image-paste", () => {
         imagePaste.handlePaste({ target: { type: "terminal", model, path: directoryPath } }),
         true,
       );
-      assert.ok(
-        imagePaste.saveDialog.prepare.mock.calls.some((call) =>
-          require("node:util").isDeepStrictEqual(call.arguments, [
-            {
-              target: { type: "terminal", model, basePath: directoryPath },
-              pngBuffer,
-            },
-          ]),
-        ),
-      );
+      globalThis.assertCalledWith(imagePaste.saveDialog.prepare, {
+        target: { type: "terminal", model, basePath: directoryPath },
+        pngBuffer,
+      });
     });
 
     it("writes an absolute path, because the shell may have cd'd away", () => {
@@ -141,11 +126,7 @@ describe("image-paste", () => {
 
       SaveDialog.prototype.insertPath.call({ target: { type: "terminal", model } }, filePath);
 
-      assert.ok(
-        model.paste.mock.calls.some((call) =>
-          require("node:util").isDeepStrictEqual(call.arguments, [filePath]),
-        ),
-      );
+      globalThis.assertCalledWith(model.paste, filePath);
     });
 
     it("quotes a path a shell would otherwise split", () => {
@@ -432,13 +413,7 @@ describe("image-paste", () => {
         editor.setReadOnly(true);
         await dialog.confirm();
         assert.equal(write.mock.callCount(), 0);
-        assert.ok(
-          warning.mock.calls.some((call) =>
-            require("node:util").isDeepStrictEqual(call.arguments, [
-              "The target editor is closed or read-only.",
-            ]),
-          ),
-        );
+        globalThis.assertCalledWith(warning, "The target editor is closed or read-only.");
       } finally {
         editor.destroy();
       }
@@ -469,15 +444,8 @@ describe("image-paste", () => {
       finishMkdir();
       await pending;
       const firstPath = path.join(directoryPath, "first.png");
-      assert.deepEqual(
-        write.mock.calls.map((call) => call.arguments),
-        [[firstPath, firstBytes, { flag: "wx" }]],
-      );
-      assert.ok(
-        firstModel.paste.mock.calls.some((call) =>
-          require("node:util").isDeepStrictEqual(call.arguments, [firstPath]),
-        ),
-      );
+      assert.deepEqual(globalThis.callArgs(write), [[firstPath, firstBytes, { flag: "wx" }]]);
+      globalThis.assertCalledWith(firstModel.paste, firstPath);
       assert.equal(secondModel.paste.mock.callCount(), 0);
       assert.equal(hide.mock.callCount(), 0);
     });
@@ -525,10 +493,9 @@ describe("image-paste", () => {
       await dialog.destroy();
       finishMkdir();
       await pending;
-      assert.deepEqual(
-        write.mock.calls.map((call) => call.arguments),
-        [[path.join(directoryPath, "image.png"), Buffer.from("image"), { flag: "wx" }]],
-      );
+      assert.deepEqual(globalThis.callArgs(write), [
+        [path.join(directoryPath, "image.png"), Buffer.from("image"), { flag: "wx" }],
+      ]);
       assert.equal(model.paste.mock.callCount(), 0);
     });
 
@@ -549,7 +516,7 @@ describe("image-paste", () => {
       finishFirstMkdir();
       await Promise.all([firstSave, secondSave]);
       assert.deepEqual(
-        write.mock.calls.map((call) => call.arguments).map((args) => args[1].toString()),
+        globalThis.callArgs(write).map((args) => args[1].toString()),
         ["first", "second"],
       );
     });
