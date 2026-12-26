@@ -1,3 +1,5 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -32,15 +34,14 @@ describe("image-paste save paths", () => {
     return filePath.split(path.sep).join("/");
   }
 
-  beforeEach(async () => {
-    jasmine.useRealClock();
+  beforeEach(async (t) => {
     for (const method of ["openExternal", "openPath", "showItemInFolder", "openApplication"]) {
-      spyOn(lumine.shell, method).and.resolveTo();
+      t.mock.method(lumine.shell, method, async () => {});
     }
-    spyOn(lumine.application, "openWindow").and.resolveTo();
-    spyOn(lumine.clipboard, "readImage").and.throwError(
-      "Fixture must not read the native clipboard",
-    );
+    t.mock.method(lumine.application, "openWindow", async () => {});
+    t.mock.method(lumine.clipboard, "readImage", () => {
+      throw new Error("Fixture must not read the native clipboard");
+    });
     temporaryRoot = fs.realpathSync.native(os.tmpdir());
     scratch = fs.realpathSync.native(fs.mkdtempSync(path.join(temporaryRoot, "image-path-")));
     projectPath = path.join(scratch, "project");
@@ -55,7 +56,7 @@ describe("image-paste save paths", () => {
         "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
       )
       .toPNG();
-    expect(pngBuffer.length).toBeGreaterThan(0);
+    assert.ok(pngBuffer.length > 0);
   });
 
   afterEach(async () => {
@@ -79,69 +80,78 @@ describe("image-paste save paths", () => {
     fs.rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 25 });
   });
 
-  it("prefills a path relative to a sole project root and saves it at the source directory", async () => {
+  it("prefills a path relative to a sole project root and saves it at the source directory", async (t) => {
     lumine.project.setPaths([projectPath]);
-    const hash = spyOn(crypto, "createHash").and.callThrough();
+    const hash = t.mock.method(crypto, "createHash");
     prepareDirectory();
 
-    expect(dialog.miniEditor.getText()).toBe("docs/image.png");
-    expect(hash).not.toHaveBeenCalled();
+    assert.equal(dialog.miniEditor.getText(), "docs/image.png");
+    assert.equal(hash.mock.callCount(), 0);
     await dialog.confirm();
-    expect(fs.readFileSync(path.join(basePath, "image.png"))).toEqual(pngBuffer);
+    assert.deepEqual(fs.readFileSync(path.join(basePath, "image.png")), pngBuffer);
   });
 
-  it("decodes the complete PNG preview and releases its URL on replace, cancel and destroy", async () => {
+  it("decodes the complete PNG preview and releases its URL on replace, cancel and destroy", async (t) => {
     const { imageElement, inputDialogHost } = dialog;
     const { URL } = imageElement.ownerDocument.defaultView;
-    const revoke = spyOn(URL, "revokeObjectURL").and.callThrough();
+    const revoke = t.mock.method(URL, "revokeObjectURL");
     prepareDirectory();
     const first = imageElement.src;
-    expect(first).toMatch(/^blob:/);
+    assert.match(first, /^blob:/);
     await imageElement.decode();
-    expect(imageElement.naturalWidth).toBe(1);
+    assert.equal(imageElement.naturalWidth, 1);
 
     prepareDirectory();
     const second = imageElement.src;
-    expect(second).not.toBe(first);
-    expect(revoke).toHaveBeenCalledOnceWith(first);
+    assert.notEqual(second, first);
+    assert.deepEqual(
+      revoke.mock.calls.map((call) => call.arguments),
+      [[first]],
+    );
     inputDialogHost.cancel();
-    expect(imageElement.hasAttribute("src")).toBeFalse();
-    expect(revoke.calls.allArgs()).toEqual([[first], [second]]);
+    assert.equal(imageElement.hasAttribute("src"), false);
+    assert.deepEqual(
+      revoke.mock.calls.map((call) => call.arguments),
+      [[first], [second]],
+    );
 
     prepareDirectory();
     const third = imageElement.src;
     await dialog.destroy();
-    expect(revoke.calls.allArgs()).toEqual([[first], [second], [third]]);
+    assert.deepEqual(
+      revoke.mock.calls.map((call) => call.arguments),
+      [[first], [second], [third]],
+    );
   });
 
-  it("prefills the source root name and allows switching to another root by name", async () => {
+  it("prefills the source root name and allows switching to another root by name", async (t) => {
     const otherProject = path.join(scratch, "other");
     fs.mkdirSync(otherProject);
     lumine.project.setPaths([projectPath, otherProject]);
     prepareDirectory();
 
-    expect(dialog.miniEditor.getText()).toBe("project/docs/image.png");
-    const warn = spyOn(dialog, "warn").and.callThrough();
+    assert.equal(dialog.miniEditor.getText(), "project/docs/image.png");
+    const warn = t.mock.method(dialog, "warn");
     dialog.miniEditor.setText("pictures/image.png");
     await dialog.confirm();
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(fs.readdirSync(projectPath)).toEqual(["docs"]);
+    assert.equal(warn.mock.callCount(), 1);
+    assert.deepEqual(fs.readdirSync(projectPath), ["docs"]);
 
     dialog.miniEditor.setText("other/pictures/image.png");
     await dialog.confirm();
-    expect(fs.readFileSync(path.join(otherProject, "pictures", "image.png"))).toEqual(pngBuffer);
-    expect(fs.readdirSync(basePath)).toEqual([]);
+    assert.deepEqual(fs.readFileSync(path.join(otherProject, "pictures", "image.png")), pngBuffer);
+    assert.deepEqual(fs.readdirSync(basePath), []);
   });
 
   it("prefills an absolute path outside the project and accepts a native absolute destination", async () => {
     lumine.project.setPaths([projectPath]);
     prepareDirectory(scratch);
 
-    expect(dialog.miniEditor.getText()).toBe(displayPath(path.join(scratch, "image.png")));
+    assert.equal(dialog.miniEditor.getText(), displayPath(path.join(scratch, "image.png")));
     const absolutePath = path.join(scratch, "elsewhere", "absolute.png");
     dialog.miniEditor.setText(absolutePath);
     await dialog.confirm();
-    expect(fs.readFileSync(absolutePath)).toEqual(pngBuffer);
+    assert.deepEqual(fs.readFileSync(absolutePath), pngBuffer);
   });
 
   it("falls back to the sole project root for relative input from outside the project", async () => {
@@ -150,10 +160,10 @@ describe("image-paste save paths", () => {
 
     dialog.miniEditor.setText("pictures/image.png");
     await dialog.confirm();
-    expect(fs.readFileSync(path.join(projectPath, "pictures", "image.png"))).toEqual(pngBuffer);
+    assert.deepEqual(fs.readFileSync(path.join(projectPath, "pictures", "image.png")), pngBuffer);
   });
 
-  it("uses an absolute prefill when root names collide and rejects an ambiguous prefix", async () => {
+  it("uses an absolute prefill when root names collide and rejects an ambiguous prefix", async (t) => {
     const firstRoot = path.join(scratch, "first", "shared");
     const secondRoot = path.join(scratch, "second", "shared");
     fs.mkdirSync(firstRoot, { recursive: true });
@@ -162,26 +172,26 @@ describe("image-paste save paths", () => {
     prepareDirectory(firstRoot);
 
     const absolutePrefill = displayPath(path.join(firstRoot, "image.png"));
-    expect(dialog.miniEditor.getText()).toBe(absolutePrefill);
-    const warn = spyOn(dialog, "warn").and.callThrough();
+    assert.equal(dialog.miniEditor.getText(), absolutePrefill);
+    const warn = t.mock.method(dialog, "warn");
     dialog.miniEditor.setText("shared/image.png");
     await dialog.confirm();
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(fs.readdirSync(firstRoot)).toEqual([]);
-    expect(fs.readdirSync(secondRoot)).toEqual([]);
+    assert.equal(warn.mock.callCount(), 1);
+    assert.deepEqual(fs.readdirSync(firstRoot), []);
+    assert.deepEqual(fs.readdirSync(secondRoot), []);
 
     dialog.miniEditor.setText(absolutePrefill);
     await dialog.confirm();
-    expect(fs.readFileSync(path.join(firstRoot, "image.png"))).toEqual(pngBuffer);
+    assert.deepEqual(fs.readFileSync(path.join(firstRoot, "image.png")), pngBuffer);
   });
 
-  it("rejects a relative path when there is no project root", async () => {
+  it("rejects a relative path when there is no project root", async (t) => {
     prepareDirectory();
-    const warn = spyOn(dialog, "warn").and.callThrough();
+    const warn = t.mock.method(dialog, "warn");
     dialog.miniEditor.setText("image.png");
     await dialog.confirm();
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(fs.readdirSync(basePath)).toEqual([]);
+    assert.equal(warn.mock.callCount(), 1);
+    assert.deepEqual(fs.readdirSync(basePath), []);
   });
 
   it("accepts a relative parent path like the Tree View move dialog", async () => {
@@ -190,42 +200,42 @@ describe("image-paste save paths", () => {
 
     dialog.miniEditor.setText("../image.png");
     await dialog.confirm();
-    expect(fs.readFileSync(path.join(scratch, "image.png"))).toEqual(pngBuffer);
-    expect(fs.readdirSync(basePath)).toEqual([]);
+    assert.deepEqual(fs.readFileSync(path.join(scratch, "image.png")), pngBuffer);
+    assert.deepEqual(fs.readdirSync(basePath), []);
   });
 
-  it("rejects blank and directory-only paths without creating files", async () => {
+  it("rejects blank and directory-only paths without creating files", async (t) => {
     lumine.project.setPaths([projectPath]);
     prepareDirectory();
-    const warn = spyOn(dialog, "warn").and.callThrough();
+    const warn = t.mock.method(dialog, "warn");
 
     for (const input of [" ", "docs/", ".", ".."]) {
       dialog.miniEditor.setText(input);
       await dialog.confirm();
     }
 
-    expect(warn).toHaveBeenCalledTimes(4);
-    expect(fs.readdirSync(scratch)).toEqual(["project"]);
-    expect(fs.readdirSync(projectPath)).toEqual(["docs"]);
-    expect(fs.readdirSync(basePath)).toEqual([]);
+    assert.equal(warn.mock.callCount(), 4);
+    assert.deepEqual(fs.readdirSync(scratch), ["project"]);
+    assert.deepEqual(fs.readdirSync(projectPath), ["docs"]);
+    assert.deepEqual(fs.readdirSync(basePath), []);
   });
 
   if (process.platform === "win32") {
-    it("rejects drive-relative and drive-less Windows paths", async () => {
+    it("rejects drive-relative and drive-less Windows paths", async (t) => {
       lumine.project.setPaths([projectPath]);
       prepareDirectory();
-      const warn = spyOn(dialog, "warn").and.callThrough();
-      const mkdir = spyOn(fs.promises, "mkdir").and.resolveTo();
-      const writeFile = spyOn(fs.promises, "writeFile").and.resolveTo();
+      const warn = t.mock.method(dialog, "warn");
+      const mkdir = t.mock.method(fs.promises, "mkdir", async () => {});
+      const writeFile = t.mock.method(fs.promises, "writeFile", async () => {});
 
       for (const input of ["\\image.png", "C:image.png"]) {
         dialog.miniEditor.setText(input);
         await dialog.confirm();
       }
 
-      expect(warn).toHaveBeenCalledTimes(2);
-      expect(mkdir).not.toHaveBeenCalled();
-      expect(writeFile).not.toHaveBeenCalled();
+      assert.equal(warn.mock.callCount(), 2);
+      assert.equal(mkdir.mock.callCount(), 0);
+      assert.equal(writeFile.mock.callCount(), 0);
     });
   }
 
@@ -234,11 +244,11 @@ describe("image-paste save paths", () => {
     await openDocument();
     dialog.prepare({ target: { type: "text-editor", editor, basePath }, pngBuffer });
 
-    expect(dialog.miniEditor.getText()).toMatch(/^docs\/assets\/note-[a-f0-9]{8}\.png$/);
+    assert.match(dialog.miniEditor.getText(), /^docs\/assets\/note-[a-f0-9]{8}\.png$/);
     dialog.miniEditor.setText("pictures/new.png");
     await dialog.confirm();
-    expect(fs.readFileSync(path.join(projectPath, "pictures", "new.png"))).toEqual(pngBuffer);
-    expect(editor.getText()).toBe("../pictures/new.png");
+    assert.deepEqual(fs.readFileSync(path.join(projectPath, "pictures", "new.png")), pngBuffer);
+    assert.equal(editor.getText(), "../pictures/new.png");
   });
 
   for (const selectionType of ["document-relative", "absolute"]) {
@@ -251,31 +261,31 @@ describe("image-paste save paths", () => {
       editor.selectAll();
       dialog.prepare({ target: { type: "text-editor", editor, basePath }, pngBuffer });
 
-      expect(dialog.miniEditor.getText()).toBe("pictures/selected.png");
+      assert.equal(dialog.miniEditor.getText(), "pictures/selected.png");
       await dialog.confirm();
-      expect(fs.readFileSync(selectedPath)).toEqual(pngBuffer);
-      expect(editor.getText()).toBe("../pictures/selected.png");
+      assert.deepEqual(fs.readFileSync(selectedPath), pngBuffer);
+      assert.equal(editor.getText(), "../pictures/selected.png");
     });
   }
 
   for (const text of ["first\nsecond", "x".repeat(5000)]) {
-    it(`does not read a ${text.includes("\n") ? "multiline" : "long"} selection for path prefill`, async () => {
+    it(`does not read a ${text.includes("\n") ? "multiline" : "long"} selection for path prefill`, async (t) => {
       editor = await lumine.workspace.open();
       editor.setText(text);
       editor.selectAll();
-      const read = spyOn(editor.getBuffer(), "getTextInRange").and.throwError(
-        "unbounded path prefill",
-      );
+      const read = t.mock.method(editor.getBuffer(), "getTextInRange", () => {
+        throw new Error("unbounded path prefill");
+      });
       try {
-        expect(() =>
+        assert.doesNotThrow(() =>
           dialog.prepare({ target: { type: "text-editor", editor, basePath }, pngBuffer }),
-        ).not.toThrow();
-        expect(read).not.toHaveBeenCalled();
-        expect(dialog.miniEditor.getText()).toMatch(/image-.*\.png$/);
+        );
+        assert.equal(read.mock.callCount(), 0);
+        assert.match(dialog.miniEditor.getText(), /image-.*\.png$/);
       } finally {
-        read.and.callThrough();
+        read.mock.restore();
       }
-      expect(editor.getText()).toBe(text);
+      assert.equal(editor.getText(), text);
     });
   }
 });

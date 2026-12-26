@@ -1,15 +1,19 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { nativeImage } = require("electron");
 
 describe("Confirmed image saves", () => {
+  let mocks;
   let directory, dialog, saves, releaseMkdir;
 
-  beforeEach(async () => {
+  beforeEach(async (t) => {
+    mocks = t.mock;
     for (const method of ["openExternal", "openPath", "showItemInFolder", "openApplication"])
-      spyOn(lumine.shell, method).and.resolveTo();
-    spyOn(lumine.application, "openWindow").and.resolveTo();
+      t.mock.method(lumine.shell, method, async () => {});
+    t.mock.method(lumine.application, "openWindow", async () => {});
     const pack = await lumine.packages.activatePackage("image-paste");
     dialog = pack.mainModule.getSaveDialog();
     directory = fs.mkdtempSync(path.join(os.tmpdir(), "image-paste-confirmed-"));
@@ -44,7 +48,7 @@ describe("Confirmed image saves", () => {
       releaseMkdir = resolve;
     });
     let first = true;
-    spyOn(fs.promises, "mkdir").and.callFake(async (...args) => {
+    mocks.method(fs.promises, "mkdir", async (...args) => {
       if (first && args[0] === directory) {
         first = false;
         await gate;
@@ -61,15 +65,15 @@ describe("Confirmed image saves", () => {
     });
     dialog.inputDialogHost.cancel();
     await dialog.confirm();
-    expect(fs.readdirSync(directory)).toEqual([]);
-    expect(dialog.target).toBeNull();
-    expect(dialog.pngBuffer).toBeNull();
+    assert.deepEqual(fs.readdirSync(directory), []);
+    assert.equal(dialog.target, null);
+    assert.equal(dialog.pngBuffer, null);
   });
 
-  it("keeps a file created while mkdir was pending until overwrite is explicitly confirmed", async () => {
+  it("keeps a file created while mkdir was pending until overwrite is explicitly confirmed", async (t) => {
     const bytes = imageBytes("accepted");
     const destination = path.join(directory, "race.png");
-    const warn = spyOn(dialog, "warn").and.callThrough();
+    const warn = t.mock.method(dialog, "warn");
     dialog.prepare({
       target: { type: "directory", basePath: directory },
       pngBuffer: bytes,
@@ -80,17 +84,23 @@ describe("Confirmed image saves", () => {
     fs.writeFileSync(destination, "other writer");
     releaseMkdir();
     await Promise.all(saves);
-    expect(fs.readFileSync(destination, "utf8")).toBe("other writer");
-    expect(warn).toHaveBeenCalledWith("The file already exists. Confirm again to overwrite it.");
+    assert.equal(fs.readFileSync(destination, "utf8"), "other writer");
+    assert.ok(
+      warn.mock.calls.some((call) =>
+        require("node:util").isDeepStrictEqual(call.arguments, [
+          "The file already exists. Confirm again to overwrite it.",
+        ]),
+      ),
+    );
     await dialog.confirm();
-    expect(fs.readFileSync(destination)).toEqual(bytes);
+    assert.deepEqual(fs.readFileSync(destination), bytes);
   });
 
-  it("keeps the accepted file but never replaces a selection made while writing", async () => {
+  it("keeps the accepted file but never replaces a selection made while writing", async (t) => {
     const editor = lumine.workspace.buildTextEditor();
     const bytes = imageBytes("saved");
     const destination = path.join(directory, "confirmed.png");
-    const info = spyOn(lumine.notifications, "addInfo");
+    const info = t.mock.method(lumine.notifications, "addInfo", () => {});
     try {
       editor.setText("preserve this text");
       dialog.prepare({
@@ -103,41 +113,48 @@ describe("Confirmed image saves", () => {
       editor.selectAll();
       releaseMkdir();
       await Promise.all(saves);
-      expect(fs.readFileSync(destination)).toEqual(bytes);
-      expect(editor.getSelectedText()).toBe("preserve this text");
-      expect(info).toHaveBeenCalledWith("The image was saved, but its paste target changed.", {
-        detail: destination,
-      });
+      assert.deepEqual(fs.readFileSync(destination), bytes);
+      assert.equal(editor.getSelectedText(), "preserve this text");
+      assert.ok(
+        info.mock.calls.some((call) =>
+          require("node:util").isDeepStrictEqual(call.arguments, [
+            "The image was saved, but its paste target changed.",
+            {
+              detail: destination,
+            },
+          ]),
+        ),
+      );
     } finally {
       editor.destroy();
     }
   });
 
-  it("finishes the confirmed file after package deactivation closes its dialog", async () => {
+  it("finishes the confirmed file after package deactivation closes its dialog", async (t) => {
     const bytes = imageBytes("first");
     dialog.prepare({
       target: { type: "directory", basePath: directory },
       pngBuffer: bytes,
       sourceName: "accepted.png",
     });
-    const insert = spyOn(dialog, "insertPath").and.callThrough();
+    const insert = t.mock.method(dialog, "insertPath");
     pauseFirstMkdir();
     saves.push(dialog.confirm());
     await lumine.packages.deactivatePackage("image-paste");
-    expect(dialog.destroyed).toBe(true);
+    assert.equal(dialog.destroyed, true);
     releaseMkdir();
     await Promise.all(saves);
     const destination = path.join(directory, "accepted.png");
-    expect(fs.existsSync(destination)).toBe(true);
-    if (fs.existsSync(destination)) expect(fs.readFileSync(destination)).toEqual(bytes);
-    expect(insert).not.toHaveBeenCalled();
+    assert.equal(fs.existsSync(destination), true);
+    if (fs.existsSync(destination)) assert.deepEqual(fs.readFileSync(destination), bytes);
+    assert.equal(insert.mock.callCount(), 0);
   });
 
-  it("settles already confirmed saves in order after their dialog closes", async () => {
+  it("settles already confirmed saves in order after their dialog closes", async (t) => {
     const target = { type: "directory", basePath: directory };
     const first = imageBytes("first"),
       second = imageBytes("second");
-    const write = spyOn(fs.promises, "writeFile").and.callThrough();
+    const write = t.mock.method(fs.promises, "writeFile");
     pauseFirstMkdir();
     dialog.prepare({ target, pngBuffer: first, sourceName: "same.png" });
     saves.push(dialog.confirm());
@@ -146,9 +163,12 @@ describe("Confirmed image saves", () => {
     await lumine.packages.deactivatePackage("image-paste");
     releaseMkdir();
     await Promise.all(saves);
-    expect(write.calls.allArgs().map((args) => args[1])).toEqual([first, second]);
+    assert.deepEqual(
+      write.mock.calls.map((call) => call.arguments).map((args) => args[1]),
+      [first, second],
+    );
     const destination = path.join(directory, "same.png");
-    expect(fs.existsSync(destination)).toBe(true);
-    if (fs.existsSync(destination)) expect(fs.readFileSync(destination)).toEqual(second);
+    assert.equal(fs.existsSync(destination), true);
+    if (fs.existsSync(destination)) assert.deepEqual(fs.readFileSync(destination), second);
   });
 });

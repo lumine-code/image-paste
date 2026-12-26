@@ -1,3 +1,5 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -6,17 +8,17 @@ const { nativeImage } = require("electron");
 describe("image-paste", () => {
   let directoryPath, originalSaveDialog, imagePaste, SaveDialog;
 
-  beforeEach(async () => {
+  beforeEach(async (t) => {
     const pack = await lumine.packages.activatePackage("image-paste");
     // Package activation can replace the module generation after a previous
     // spec unload. Reacquire the live exports instead of retaining a stale
     // top-level require from the discarded generation.
     imagePaste = pack.mainModule;
-    SaveDialog = require("../lib/save-dialog");
+    SaveDialog = require("../../lib/save-dialog");
     directoryPath = fs.mkdtempSync(path.join(os.tmpdir(), "image-paste-"));
     originalSaveDialog = imagePaste.saveDialog;
-    imagePaste.saveDialog = { prepare: jasmine.createSpy("prepare") };
-    spyOn(imagePaste, "getSaveDialog").and.callFake(() => imagePaste.saveDialog);
+    imagePaste.saveDialog = { prepare: t.mock.fn() };
+    t.mock.method(imagePaste, "getSaveDialog", () => imagePaste.saveDialog);
   });
 
   afterEach(() => {
@@ -26,92 +28,112 @@ describe("image-paste", () => {
     fs.rmSync(directoryPath, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
 
-  it("claims image data and snapshots it before opening the save dialog", async () => {
+  it("claims image data and snapshots it before opening the save dialog", async (t) => {
     const pngBuffer = Buffer.from("png image data");
-    spyOn(lumine.clipboard, "readImage").and.returnValue(
+    t.mock.method(lumine.clipboard, "readImage", () =>
       Promise.resolve({
         isEmpty: () => false,
         toPNG: () => pngBuffer,
       }),
     );
 
-    expect(
+    assert.equal(
       await imagePaste.handlePaste({ target: { type: "directory", path: directoryPath } }),
-    ).toBe(true);
-    expect(imagePaste.saveDialog.prepare).toHaveBeenCalledWith({
-      target: { type: "directory", basePath: directoryPath },
-      pngBuffer,
-    });
+      true,
+    );
+    assert.ok(
+      imagePaste.saveDialog.prepare.mock.calls.some((call) =>
+        require("node:util").isDeepStrictEqual(call.arguments, [
+          {
+            target: { type: "directory", basePath: directoryPath },
+            pngBuffer,
+          },
+        ]),
+      ),
+    );
   });
 
-  it("falls through when the clipboard does not contain an image", () => {
-    spyOn(lumine.clipboard, "readImage").and.returnValue({ isEmpty: () => true });
+  it("falls through when the clipboard does not contain an image", (t) => {
+    t.mock.method(lumine.clipboard, "readImage", () => ({ isEmpty: () => true }));
 
-    expect(imagePaste.handlePaste({ target: { type: "directory", path: directoryPath } })).toBe(
+    assert.equal(
+      imagePaste.handlePaste({ target: { type: "directory", path: directoryPath } }),
       false,
     );
-    expect(imagePaste.saveDialog.prepare).not.toHaveBeenCalled();
+    assert.equal(imagePaste.saveDialog.prepare.mock.callCount(), 0);
   });
-  it("does not read the clipboard or save an image for a read-only target", () => {
+  it("does not read the clipboard or save an image for a read-only target", (t) => {
     const editor = lumine.workspace.buildTextEditor();
-    const read = spyOn(lumine.clipboard, "readImage");
+    const read = t.mock.method(lumine.clipboard, "readImage", () => {});
     editor.setReadOnly(true);
     try {
-      expect(imagePaste.handlePaste({ target: { type: "text-editor", editor } })).toBe(false);
-      expect(read).not.toHaveBeenCalled();
-      expect(imagePaste.saveDialog.prepare).not.toHaveBeenCalled();
+      assert.equal(imagePaste.handlePaste({ target: { type: "text-editor", editor } }), false);
+      assert.equal(read.mock.callCount(), 0);
+      assert.equal(imagePaste.saveDialog.prepare.mock.callCount(), 0);
     } finally {
       editor.destroy();
     }
   });
 
-  it("does not inspect the filesystem for an ordinary text paste into a directory", () => {
-    spyOn(lumine.clipboard, "readImage").and.returnValue({ isEmpty: () => true });
-    const stat = spyOn(fs, "statSync").and.callThrough();
-    expect(imagePaste.handlePaste({ target: { type: "directory", path: directoryPath } })).toBe(
+  it("does not inspect the filesystem for an ordinary text paste into a directory", (t) => {
+    t.mock.method(lumine.clipboard, "readImage", () => ({ isEmpty: () => true }));
+    const stat = t.mock.method(fs, "statSync");
+    assert.equal(
+      imagePaste.handlePaste({ target: { type: "directory", path: directoryPath } }),
       false,
     );
-    expect(stat).not.toHaveBeenCalled();
+    assert.equal(stat.mock.callCount(), 0);
   });
 
-  it("explains why an image cannot be pasted into an untitled editor", () => {
+  it("explains why an image cannot be pasted into an untitled editor", (t) => {
     const pngBuffer = Buffer.from("png image data");
-    spyOn(lumine.clipboard, "readImage").and.returnValue({
+    t.mock.method(lumine.clipboard, "readImage", () => ({
       isEmpty: () => false,
       toPNG: () => pngBuffer,
-    });
-    spyOn(lumine.notifications, "addWarning");
+    }));
+    t.mock.method(lumine.notifications, "addWarning", () => {});
     lumine.project.setPaths([]);
     const editor = lumine.workspace.buildTextEditor();
 
-    expect(imagePaste.handlePaste({ target: { type: "text-editor", editor } })).toBe(true);
-    expect(lumine.notifications.addWarning).toHaveBeenCalledWith(
-      "Save the editor or open a project before pasting an image.",
+    assert.equal(imagePaste.handlePaste({ target: { type: "text-editor", editor } }), true);
+    assert.ok(
+      lumine.notifications.addWarning.mock.calls.some((call) =>
+        require("node:util").isDeepStrictEqual(call.arguments, [
+          "Save the editor or open a project before pasting an image.",
+        ]),
+      ),
     );
-    expect(imagePaste.saveDialog.prepare).not.toHaveBeenCalled();
+    assert.equal(imagePaste.saveDialog.prepare.mock.callCount(), 0);
   });
 
   describe("the terminal target", () => {
     let model;
 
-    beforeEach(() => {
-      model = { paste: jasmine.createSpy("model.paste") };
+    beforeEach((t) => {
+      model = { paste: t.mock.fn() };
     });
 
-    it("saves relative to the directory the terminal was launched in", () => {
+    it("saves relative to the directory the terminal was launched in", (t) => {
       const pngBuffer = Buffer.from("png image data");
-      spyOn(lumine.clipboard, "readImage").and.returnValue({
+      t.mock.method(lumine.clipboard, "readImage", () => ({
         isEmpty: () => false,
         toPNG: () => pngBuffer,
-      });
+      }));
 
-      expect(
+      assert.equal(
         imagePaste.handlePaste({ target: { type: "terminal", model, path: directoryPath } }),
-      ).toBe(true);
-      expect(imagePaste.saveDialog.prepare).toHaveBeenCalledWith({
-        target: { type: "terminal", model, basePath: directoryPath },
-        pngBuffer,
-      });
+        true,
+      );
+      assert.ok(
+        imagePaste.saveDialog.prepare.mock.calls.some((call) =>
+          require("node:util").isDeepStrictEqual(call.arguments, [
+            {
+              target: { type: "terminal", model, basePath: directoryPath },
+              pngBuffer,
+            },
+          ]),
+        ),
+      );
     });
 
     it("writes an absolute path, because the shell may have cd'd away", () => {
@@ -119,7 +141,11 @@ describe("image-paste", () => {
 
       SaveDialog.prototype.insertPath.call({ target: { type: "terminal", model } }, filePath);
 
-      expect(model.paste).toHaveBeenCalledWith(filePath);
+      assert.ok(
+        model.paste.mock.calls.some((call) =>
+          require("node:util").isDeepStrictEqual(call.arguments, [filePath]),
+        ),
+      );
     });
 
     it("quotes a path a shell would otherwise split", () => {
@@ -127,7 +153,11 @@ describe("image-paste", () => {
 
       SaveDialog.prototype.insertPath.call({ target: { type: "terminal", model } }, filePath);
 
-      expect(model.paste).toHaveBeenCalledWith(`"${filePath}"`);
+      assert.ok(
+        model.paste.mock.calls.some((call) =>
+          require("node:util").isDeepStrictEqual(call.arguments, [`"${filePath}"`]),
+        ),
+      );
     });
 
     it("never submits the line it wrote", () => {
@@ -135,34 +165,36 @@ describe("image-paste", () => {
 
       SaveDialog.prototype.insertPath.call({ target: { type: "terminal", model } }, filePath);
 
-      expect(model.paste.calls.argsFor(0)[0]).not.toMatch(/[\r\n]/);
+      assert.doesNotMatch(model.paste.mock.calls[0].arguments[0], /[\r\n]/);
     });
   });
 
   it("normalizes unsupported output extensions to PNG", () => {
-    expect(SaveDialog.prototype.normalizeImagePath("assets/example.gif")).toBe(
+    assert.equal(
+      SaveDialog.prototype.normalizeImagePath("assets/example.gif"),
       "assets/example.png",
     );
-    expect(SaveDialog.prototype.normalizeImagePath("assets/example.jpg")).toBe(
+    assert.equal(
+      SaveDialog.prototype.normalizeImagePath("assets/example.jpg"),
       "assets/example.jpg",
     );
   });
 
   it("keeps the preview layout on the model inside its modal host", async () => {
-    jasmine.attachToDOM(lumine.workspace.getElement());
+    window.attachToDOM(lumine.workspace.getElement());
     const dialog = new SaveDialog({ nativeImage });
 
     try {
       const panelElement = dialog.inputDialogHost.getPanel().getElement();
-      expect(panelElement.matches("lumine-panel.modal.image-paste.save-dialog")).toBe(true);
-      expect(getComputedStyle(dialog.inputDialog.getElement()).display).toBe("flex");
-      expect(getComputedStyle(dialog.previewElement).alignSelf).toBe("center");
+      assert.equal(panelElement.matches("lumine-panel.modal.image-paste.save-dialog"), true);
+      assert.equal(getComputedStyle(dialog.inputDialog.getElement()).display, "flex");
+      assert.equal(getComputedStyle(dialog.previewElement).alignSelf, "center");
     } finally {
       await dialog.destroy();
     }
   });
 
-  it("handles the normal editor paste command through the provider registry", async () => {
+  it("handles the normal editor paste command through the provider registry", async (t) => {
     const editorDirectory = path.join(directoryPath, "docs");
     fs.mkdirSync(editorDirectory);
     const editorPath = path.join(editorDirectory, "document.md");
@@ -172,19 +204,19 @@ describe("image-paste", () => {
     const image = nativeImage.createFromDataURL(
       "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
     );
-    expect(image.isEmpty()).toBe(false);
+    assert.equal(image.isEmpty(), false);
     // Spied rather than written for real: the round trip to the native
     // clipboard is core's to test, and a spec has no business clobbering the
     // clipboard of whoever is running it.
-    spyOn(lumine.clipboard, "readImage").and.returnValue(Promise.resolve(image));
+    t.mock.method(lumine.clipboard, "readImage", () => Promise.resolve(image));
 
     await lumine.views.getView(editor).pasteText();
 
-    const { target, pngBuffer } = imagePaste.saveDialog.prepare.calls.mostRecent().args[0];
-    expect(target.type).toBe("text-editor");
-    expect(target.editor).toBe(editor);
-    expect(target.basePath).toBe(editorDirectory);
-    expect(pngBuffer).toEqual(jasmine.any(Buffer));
+    const { target, pngBuffer } = imagePaste.saveDialog.prepare.mock.calls.at(-1).arguments[0];
+    assert.equal(target.type, "text-editor");
+    assert.equal(target.editor, editor);
+    assert.equal(target.basePath, editorDirectory);
+    assert.equal(pngBuffer instanceof Buffer, true);
   });
 
   describe("pending image reads", () => {
@@ -197,9 +229,9 @@ describe("image-paste", () => {
 
     function deferred() {
       let resolve, reject;
-      const promise = new Promise((done, fail) => {
+      const promise = new Promise((done, rejectPromise) => {
         resolve = done;
-        reject = fail;
+        reject = rejectPromise;
       });
       return { promise, resolve, reject };
     }
@@ -207,7 +239,7 @@ describe("image-paste", () => {
     it("does not recreate a dialog after image decoding outlives deactivation", async () => {
       const read = deferred();
       const dialog = imagePaste.saveDialog;
-      imagePaste.getSaveDialog.and.returnValue(dialog);
+      imagePaste.getSaveDialog.mock.mockImplementation(() => dialog);
       const pending = imagePaste.prepareImageFile(
         { name: "image.png", arrayBuffer: () => read.promise },
         { type: "directory", basePath: directoryPath },
@@ -215,23 +247,23 @@ describe("image-paste", () => {
       await lumine.packages.deactivatePackage("image-paste");
       read.resolve(pngData());
       await pending;
-      expect(imagePaste.getSaveDialog).not.toHaveBeenCalled();
-      expect(dialog.prepare).not.toHaveBeenCalled();
+      assert.equal(imagePaste.getSaveDialog.mock.callCount(), 0);
+      assert.equal(dialog.prepare.mock.callCount(), 0);
     });
 
-    it("does not prepare UI after a programmatic clipboard read outlives deactivation", async () => {
+    it("does not prepare UI after a programmatic clipboard read outlives deactivation", async (t) => {
       const read = deferred();
       const dialog = imagePaste.saveDialog;
-      spyOn(lumine.clipboard, "readImage").and.returnValue(read.promise);
-      imagePaste.getSaveDialog.and.returnValue(dialog);
+      t.mock.method(lumine.clipboard, "readImage", () => read.promise);
+      imagePaste.getSaveDialog.mock.mockImplementation(() => dialog);
       const pending = imagePaste.handlePaste({
         target: { type: "directory", path: directoryPath },
       });
       await lumine.packages.deactivatePackage("image-paste");
       read.resolve({ isEmpty: () => false, toPNG: pngData });
       await pending;
-      expect(imagePaste.getSaveDialog).not.toHaveBeenCalled();
-      expect(dialog.prepare).not.toHaveBeenCalled();
+      assert.equal(imagePaste.getSaveDialog.mock.callCount(), 0);
+      assert.equal(dialog.prepare.mock.callCount(), 0);
     });
 
     it("keeps a newer image when file decodes finish in reverse order", async () => {
@@ -250,46 +282,47 @@ describe("image-paste", () => {
       await secondPaste;
       first.resolve(pngData());
       await firstPaste;
-      expect(imagePaste.saveDialog.prepare).toHaveBeenCalledTimes(1);
-      expect(imagePaste.saveDialog.prepare.calls.mostRecent().args[0].sourceName).toBe(
+      assert.equal(imagePaste.saveDialog.prepare.mock.callCount(), 1);
+      assert.equal(
+        imagePaste.saveDialog.prepare.mock.calls.at(-1).arguments[0].sourceName,
         "second.png",
       );
     });
 
-    it("does not offer an image to an editor destroyed during its read", async () => {
+    it("does not offer an image to an editor destroyed during its read", async (t) => {
       const read = deferred();
       const editor = lumine.workspace.buildTextEditor();
       editor.getBuffer().setPath(path.join(directoryPath, "document.md"));
-      spyOn(lumine.clipboard, "readImage").and.returnValue(read.promise);
+      t.mock.method(lumine.clipboard, "readImage", () => read.promise);
       const pending = imagePaste.handlePaste({ target: { type: "text-editor", editor } });
       editor.destroy();
       read.resolve({ isEmpty: () => false, toPNG: pngData });
       await pending;
-      expect(imagePaste.saveDialog.prepare).not.toHaveBeenCalled();
+      assert.equal(imagePaste.saveDialog.prepare.mock.callCount(), 0);
     });
 
-    it("retires an image read when its target moves away and back", async () => {
+    it("retires an image read when its target moves away and back", async (t) => {
       const read = deferred();
       const editor = lumine.workspace.buildTextEditor();
       const buffer = editor.getBuffer();
       const original = path.join(directoryPath, "original.md");
       try {
         buffer.setPath(original);
-        spyOn(lumine.clipboard, "readImage").and.returnValue(read.promise);
+        t.mock.method(lumine.clipboard, "readImage", () => read.promise);
         const pending = imagePaste.handlePaste({ target: { type: "text-editor", editor } });
         buffer.setPath(path.join(directoryPath, "other.md"));
         buffer.setPath(original);
         read.resolve({ isEmpty: () => false, toPNG: pngData });
-        expect(await pending).toBeTrue();
-        expect(imagePaste.saveDialog.prepare).not.toHaveBeenCalled();
+        assert.equal(await pending, true);
+        assert.equal(imagePaste.saveDialog.prepare.mock.callCount(), 0);
       } finally {
         editor.destroy();
       }
     });
 
-    it("does not report a rejected decode belonging to a retired activation", async () => {
+    it("does not report a rejected decode belonging to a retired activation", async (t) => {
       const read = deferred();
-      const report = spyOn(lumine.notifications, "addError");
+      const report = t.mock.method(lumine.notifications, "addError", () => {});
       const pending = imagePaste.prepareImageFile(
         { arrayBuffer: () => read.promise },
         { type: "directory", basePath: directoryPath },
@@ -297,48 +330,53 @@ describe("image-paste", () => {
       await lumine.packages.deactivatePackage("image-paste");
       read.reject(new Error("Read failed"));
       await pending;
-      expect(report).not.toHaveBeenCalled();
+      assert.equal(report.mock.callCount(), 0);
     });
 
-    it("passes an empty superseded clipboard read back to text paste", async () => {
+    it("passes an empty superseded clipboard read back to text paste", async (t) => {
       const read = deferred();
       const pngBuffer = pngData();
-      spyOn(lumine.clipboard, "readImage").and.returnValues(read.promise, {
-        isEmpty: () => false,
-        toPNG: () => pngBuffer,
-      });
+      const responses = [
+        read.promise,
+        {
+          isEmpty: () => false,
+          toPNG: () => pngBuffer,
+        },
+      ];
+      t.mock.method(lumine.clipboard, "readImage", () => responses.shift());
       const context = { target: { type: "directory", path: directoryPath } };
       const firstPaste = imagePaste.handlePaste(context);
-      expect(imagePaste.handlePaste(context)).toBe(true);
+      assert.equal(imagePaste.handlePaste(context), true);
       read.resolve({ isEmpty: () => true });
-      expect(await firstPaste).toBe(false);
-      expect(imagePaste.saveDialog.prepare).toHaveBeenCalledTimes(1);
+      assert.equal(await firstPaste, false);
+      assert.equal(imagePaste.saveDialog.prepare.mock.callCount(), 1);
     });
 
-    it("ignores a rejected clipboard read from a retired provider", async () => {
+    it("ignores a rejected clipboard read from a retired provider", async (t) => {
       const read = deferred();
-      spyOn(lumine.clipboard, "readImage").and.returnValue(read.promise);
+      t.mock.method(lumine.clipboard, "readImage", () => read.promise);
       const pending = imagePaste.handlePaste({
         target: { type: "directory", path: directoryPath },
       });
       await lumine.packages.deactivatePackage("image-paste");
       read.reject(new Error("Clipboard closed"));
-      await expectAsync(pending).toBeResolvedTo(false);
+      await assert.deepEqual(await pending, false);
     });
 
-    it("passes both concurrent empty clipboard reads through to text paste", async () => {
+    it("passes both concurrent empty clipboard reads through to text paste", async (t) => {
       const read = deferred();
-      spyOn(lumine.clipboard, "readImage").and.returnValues(read.promise, { isEmpty: () => true });
+      const responses = [read.promise, { isEmpty: () => true }];
+      t.mock.method(lumine.clipboard, "readImage", () => responses.shift());
       const context = { target: { type: "directory", path: directoryPath } };
       const first = imagePaste.handlePaste(context);
-      expect(imagePaste.handlePaste(context)).toBe(false);
+      assert.equal(imagePaste.handlePaste(context), false);
       read.resolve({ isEmpty: () => true });
-      expect(await first).toBe(false);
-      expect(imagePaste.saveDialog.prepare).not.toHaveBeenCalled();
+      assert.equal(await first, false);
+      assert.equal(imagePaste.saveDialog.prepare.mock.callCount(), 0);
     });
   });
 
-  it("retains and restores the latest live tree-view service edge", () => {
+  it("retains and restores the latest live tree-view service edge", (t) => {
     const original = imagePaste.treeView;
     const selected = { selectedPaths: () => [directoryPath] };
     const empty = { getSelectionSnapshot: () => ({ primary: null }) };
@@ -354,21 +392,21 @@ describe("image-paste", () => {
       const firstEdge = publish(selected);
       const olderDuplicate = publish(empty);
       const newestEdge = publish(empty);
-      const invalidate = spyOn(lumine.commands, "invalidateAvailability").and.callThrough();
-      expect(imagePaste.treeView).toBe(empty);
-      expect(imagePaste.canPasteIntoTree()).toBeFalse();
+      const invalidate = t.mock.method(lumine.commands, "invalidateAvailability");
+      assert.equal(imagePaste.treeView, empty);
+      assert.equal(imagePaste.canPasteIntoTree(), false);
 
       olderDuplicate.dispose();
-      expect(invalidate).not.toHaveBeenCalled();
-      expect(imagePaste.treeView).toBe(empty);
+      assert.equal(invalidate.mock.callCount(), 0);
+      assert.equal(imagePaste.treeView, empty);
 
       newestEdge.dispose();
-      expect(invalidate).toHaveBeenCalledTimes(1);
-      expect(imagePaste.treeView).toBe(selected);
-      expect(imagePaste.canPasteIntoTree()).toBeTrue();
+      assert.equal(invalidate.mock.callCount(), 1);
+      assert.equal(imagePaste.treeView, selected);
+      assert.equal(imagePaste.canPasteIntoTree(), true);
 
       firstEdge.dispose();
-      expect(imagePaste.treeView).toBe(original);
+      assert.equal(imagePaste.treeView, original);
     } finally {
       hub.clear();
     }
@@ -382,10 +420,10 @@ describe("image-paste", () => {
     });
 
     afterEach(() => dialog.destroy());
-    it("does not write when its captured editor becomes read-only before confirmation", async () => {
+    it("does not write when its captured editor becomes read-only before confirmation", async (t) => {
       const editor = lumine.workspace.buildTextEditor();
-      const write = spyOn(fs.promises, "writeFile").and.resolveTo();
-      const warning = spyOn(dialog, "warn");
+      const write = t.mock.method(fs.promises, "writeFile", async () => {});
+      const warning = t.mock.method(dialog, "warn", () => {});
       try {
         dialog.prepare({
           target: { type: "text-editor", editor, basePath: directoryPath },
@@ -393,23 +431,28 @@ describe("image-paste", () => {
         });
         editor.setReadOnly(true);
         await dialog.confirm();
-        expect(write).not.toHaveBeenCalled();
-        expect(warning).toHaveBeenCalledWith("The target editor is closed or read-only.");
+        assert.equal(write.mock.callCount(), 0);
+        assert.ok(
+          warning.mock.calls.some((call) =>
+            require("node:util").isDeepStrictEqual(call.arguments, [
+              "The target editor is closed or read-only.",
+            ]),
+          ),
+        );
       } finally {
         editor.destroy();
       }
     });
 
-    it("saves the confirmed bytes and inserts into the original target while a new image is prepared", async () => {
+    it("saves the confirmed bytes and inserts into the original target while a new image is prepared", async (t) => {
       let finishMkdir;
-      spyOn(fs.promises, "mkdir").and.returnValue(
-        new Promise((done) => {
-          finishMkdir = done;
-        }),
-      );
-      const write = spyOn(fs.promises, "writeFile").and.resolveTo();
-      const firstModel = { paste: jasmine.createSpy("first paste") };
-      const secondModel = { paste: jasmine.createSpy("second paste") };
+      const pendingResponse = new Promise((done) => {
+        finishMkdir = done;
+      });
+      t.mock.method(fs.promises, "mkdir", () => pendingResponse);
+      const write = t.mock.method(fs.promises, "writeFile", async () => {});
+      const firstModel = { paste: t.mock.fn() };
+      const secondModel = { paste: t.mock.fn() };
       const firstBytes = Buffer.from("first image");
       dialog.prepare({
         target: { type: "terminal", model: firstModel, basePath: directoryPath },
@@ -422,17 +465,24 @@ describe("image-paste", () => {
         pngBuffer: Buffer.from("second image"),
         sourceName: "second.png",
       });
-      const hide = spyOn(dialog, "hide");
+      const hide = t.mock.method(dialog, "hide", () => {});
       finishMkdir();
       await pending;
       const firstPath = path.join(directoryPath, "first.png");
-      expect(write).toHaveBeenCalledOnceWith(firstPath, firstBytes, { flag: "wx" });
-      expect(firstModel.paste).toHaveBeenCalledWith(firstPath);
-      expect(secondModel.paste).not.toHaveBeenCalled();
-      expect(hide).not.toHaveBeenCalled();
+      assert.deepEqual(
+        write.mock.calls.map((call) => call.arguments),
+        [[firstPath, firstBytes, { flag: "wx" }]],
+      );
+      assert.ok(
+        firstModel.paste.mock.calls.some((call) =>
+          require("node:util").isDeepStrictEqual(call.arguments, [firstPath]),
+        ),
+      );
+      assert.equal(secondModel.paste.mock.callCount(), 0);
+      assert.equal(hide.mock.callCount(), 0);
     });
 
-    it("does not clear a newer save's in-flight state", async () => {
+    it("does not clear a newer save's in-flight state", async (t) => {
       let finishFirst, finishSecond;
       const first = new Promise((done) => {
         finishFirst = done;
@@ -440,8 +490,9 @@ describe("image-paste", () => {
       const second = new Promise((done) => {
         finishSecond = done;
       });
-      const mkdir = spyOn(fs.promises, "mkdir").and.returnValues(first, second);
-      spyOn(fs.promises, "writeFile").and.resolveTo();
+      const responses = [first, second];
+      const mkdir = t.mock.method(fs.promises, "mkdir", () => responses.shift());
+      t.mock.method(fs.promises, "writeFile", async () => {});
       const target = { type: "directory", basePath: directoryPath };
       dialog.prepare({ target, pngBuffer: Buffer.from("first"), sourceName: "first.png" });
       const firstSave = dialog.confirm();
@@ -449,23 +500,22 @@ describe("image-paste", () => {
       const secondSave = dialog.confirm();
       finishFirst();
       await firstSave;
-      expect(dialog.saving).toBe(true);
+      assert.equal(dialog.saving, true);
       await dialog.confirm();
-      expect(mkdir).toHaveBeenCalledTimes(2);
+      assert.equal(mkdir.mock.callCount(), 2);
       finishSecond();
       await secondSave;
-      expect(dialog.saving).toBe(false);
+      assert.equal(dialog.saving, false);
     });
 
-    it("finishes the confirmed write without touching its closed frontend", async () => {
+    it("finishes the confirmed write without touching its closed frontend", async (t) => {
       let finishMkdir;
-      spyOn(fs.promises, "mkdir").and.returnValue(
-        new Promise((done) => {
-          finishMkdir = done;
-        }),
-      );
-      const write = spyOn(fs.promises, "writeFile").and.resolveTo();
-      const model = { paste: jasmine.createSpy("paste") };
+      const pendingResponse = new Promise((done) => {
+        finishMkdir = done;
+      });
+      t.mock.method(fs.promises, "mkdir", () => pendingResponse);
+      const write = t.mock.method(fs.promises, "writeFile", async () => {});
+      const model = { paste: t.mock.fn() };
       dialog.prepare({
         target: { type: "terminal", model, basePath: directoryPath },
         pngBuffer: Buffer.from("image"),
@@ -475,30 +525,33 @@ describe("image-paste", () => {
       await dialog.destroy();
       finishMkdir();
       await pending;
-      expect(write).toHaveBeenCalledOnceWith(
-        path.join(directoryPath, "image.png"),
-        Buffer.from("image"),
-        { flag: "wx" },
+      assert.deepEqual(
+        write.mock.calls.map((call) => call.arguments),
+        [[path.join(directoryPath, "image.png"), Buffer.from("image"), { flag: "wx" }]],
       );
-      expect(model.paste).not.toHaveBeenCalled();
+      assert.equal(model.paste.mock.callCount(), 0);
     });
 
-    it("writes confirmed images at the same path in confirmation order", async () => {
+    it("writes confirmed images at the same path in confirmation order", async (t) => {
       let finishFirstMkdir;
       const firstMkdir = new Promise((done) => {
         finishFirstMkdir = done;
       });
-      const mkdir = spyOn(fs.promises, "mkdir").and.returnValues(firstMkdir, Promise.resolve());
-      const write = spyOn(fs.promises, "writeFile").and.resolveTo();
+      const responses = [firstMkdir, Promise.resolve()];
+      const mkdir = t.mock.method(fs.promises, "mkdir", () => responses.shift());
+      const write = t.mock.method(fs.promises, "writeFile", async () => {});
       const target = { type: "directory", basePath: directoryPath };
       dialog.prepare({ target, pngBuffer: Buffer.from("first"), sourceName: "same.png" });
       const firstSave = dialog.confirm();
       dialog.prepare({ target, pngBuffer: Buffer.from("second"), sourceName: "same.png" });
       const secondSave = dialog.confirm();
-      expect(mkdir).toHaveBeenCalledTimes(1);
+      assert.equal(mkdir.mock.callCount(), 1);
       finishFirstMkdir();
       await Promise.all([firstSave, secondSave]);
-      expect(write.calls.allArgs().map((args) => args[1].toString())).toEqual(["first", "second"]);
+      assert.deepEqual(
+        write.mock.calls.map((call) => call.arguments).map((args) => args[1].toString()),
+        ["first", "second"],
+      );
     });
   });
 });

@@ -1,14 +1,19 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const path = require("node:path");
 
 describe("Selecting the image filename", () => {
   let dialog;
 
   beforeEach(async () => {
-    jasmine.attachToDOM(lumine.workspace.getElement());
+    window.attachToDOM(lumine.workspace.getElement());
     const { mainModule } = await lumine.packages.activatePackage("image-paste");
     dialog = mainModule.getSaveDialog();
     dialog.prepare({
-      target: { type: "directory", basePath: __dirname },
+      target: {
+        type: "directory",
+        basePath: __dirname,
+      },
       pngBuffer: Buffer.from("image"),
       sourceName: "figure.draft.png",
     });
@@ -24,29 +29,29 @@ describe("Selecting the image filename", () => {
     Object.defineProperty(event, "target", { value: target });
     Object.defineProperty(event, "path", { value: [target] });
     lumine.keymaps.handleKeyboardEvent(event);
-    expect(event.defaultPrevented).toBe(true);
+    assert.equal(event.defaultPrevented, true);
     await flushMicrotasks(10);
     return dialog.miniEditor.getSelectedText();
   }
 
   it("opens on the base name and uses F2 to include or exclude the extension", async () => {
-    expect(dialog.miniEditor.getSelectedText()).toBe("figure.draft");
-    expect(await pressF2()).toBe("figure.draft.png");
-    expect(await pressF2()).toBe("figure.draft");
-    expect(dialog.inputDialogHost.isVisible()).toBe(true);
+    assert.equal(dialog.miniEditor.getSelectedText(), "figure.draft");
+    assert.equal(await pressF2(), "figure.draft.png");
+    assert.equal(await pressF2(), "figure.draft");
+    assert.equal(dialog.inputDialogHost.isVisible(), true);
   });
 
   it("uses the current path and preserves the directory prefix", async () => {
     const query = path.join("project.v1", "figures", "edited.jpg");
     await dialog.inputDialog.setQuery(query);
-    expect(await pressF2()).toBe("edited.jpg");
-    expect(await pressF2()).toBe("edited");
-    expect(dialog.inputDialog.getQuery()).toBe(query);
+    assert.equal(await pressF2(), "edited.jpg");
+    assert.equal(await pressF2(), "edited");
+    assert.equal(dialog.inputDialog.getQuery(), query);
   });
 
   it("keeps the whole filename selected when there is no extension", async () => {
     await dialog.inputDialog.setQuery("project.v1/.image");
-    expect(await pressF2()).toBe(".image");
-    expect(await pressF2()).toBe(".image");
+    assert.equal(await pressF2(), ".image");
+    assert.equal(await pressF2(), ".image");
   });
 });
