@@ -384,6 +384,21 @@ describe("image-paste", () => {
     }
   });
 
+  it("ignores an already retired tree delivery without changing the paste destination", (t) => {
+    const original = imagePaste.treeView;
+    const refresh = t.mock.method(lumine.commands, "invalidateAvailability");
+    const lease = imagePaste.consumeTreeViewSelection(
+      { selectedPaths: () => [directoryPath] },
+      { live: false },
+    );
+    try {
+      assert.equal(imagePaste.treeView, original);
+    } finally {
+      lease.dispose();
+    }
+    assert.equal(refresh.mock.callCount(), 0);
+  });
+
   describe("pending image saves", () => {
     let dialog;
 
